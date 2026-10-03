@@ -286,4 +286,4 @@ Contributions, issues, and feature requests are welcome. Please ensure any pull 
 
 The MIT License (MIT). See [LICENSE](LICENSE) for details.
 
-Developed and maintained by [Usman Khan](https://github.com/usman-khan) at [Zentiq Labs](https://zentiqlabs.com).
+Developed and maintained by [Usman Khan](https://github.com/usmankhan-io) at [Zentiq Labs](https://zentiqlabs.com).
