@@ -80,9 +80,9 @@ After publishing, edit `config/fast-pdf.php`. Key options:
 | `timeout` | `30` | Max seconds per render |
 | `paper_size` | `a4` | Default paper size |
 | `orientation` | `portrait` | `portrait` or `landscape` |
-| `emulate_media` | `print` | CSS media type: `print` or `screen` |
+| `emulate_media` | `print` | CSS media type. Currently always prints with print rules; `screen` has no effect |
 | `containerized` | `false` | Set `true` inside Docker/Alpine |
-| `allow_local_file_access` | `false` | Enable only for fully trusted HTML |
+| `allow_local_file_access` | `false` | Reserved, currently has no effect (see Security) |
 | `chromium_flags` | `['--disable-dev-shm-usage']` | Extra Chromium CLI flags |
 
 ### Environment variables
@@ -92,7 +92,7 @@ After publishing, edit `config/fast-pdf.php`. Key options:
 | `FAST_PDF_BINARY` | Absolute path to the Chromium binary |
 | `FAST_PDF_TIMEOUT` | Render timeout in seconds |
 | `FAST_PDF_CONTAINERIZED` | `true` when running in Docker |
-| `FAST_PDF_ALLOW_LOCAL_FILE_ACCESS` | `true` to enable local file reads |
+| `FAST_PDF_ALLOW_LOCAL_FILE_ACCESS` | Reserved, currently has no effect |
 
 ## Fluent Builder API
 
@@ -271,7 +271,7 @@ Chromium renders whatever HTML it receives, including JavaScript, remote image f
 Mitigations:
 
 - Always escape user-supplied strings in Blade templates with `{{ $value }}` (double-brace encoding). Never use `{!! $value !!}` for untrusted content.
-- Keep `allow_local_file_access = false` (the default). Only enable it when you own every byte of the rendered HTML.
+- Chromium's command-line mode cannot block `file://` access, so a rendered document can read any file the Chromium process can read. Run Chromium under a low-privilege account and keep secrets such as `.env` unreadable by it. The `allow_local_file_access` option is reserved and does not change this.
 - For user-generated content, sanitise HTML through a server-side allowlist (e.g. [HTML Purifier](http://htmlpurifier.org/)) before passing it to the builder.
 - Consider network-level controls (egress firewall, metadata endpoint blocking) on any host running headless Chromium with external user input.
 
