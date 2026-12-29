@@ -16,7 +16,7 @@
 |---|---|
 | PHP | `^8.3` |
 | Laravel | `^12.0` |
-| zentiq-labs/fast-pdf | `^1.0` |
+| zentiq-labs/fast-pdf | `^1.1.1` |
 | Chromium / Google Chrome | Any headless-capable build |
 
 ## Installation
@@ -45,7 +45,6 @@ use ZentiqLabs\FastPdf\Laravel\Facades\FastPdf;
 // Render a Blade view and return a download response
 return FastPdf::fromView('invoices.pdf', ['invoice' => $invoice])
     ->landscape()
-    ->withTailwind()
     ->download('invoice-001.pdf');
 
 // Render inline in the browser
@@ -109,7 +108,7 @@ After publishing, edit `config/fast-pdf.php`. Key options:
 | `landscape()` | Landscape orientation |
 | `portrait()` | Portrait orientation |
 | `margins(float $t, float $r, float $b, float $l, string $unit = 'mm')` | Override margins |
-| `withTailwind()` | Inject standalone Tailwind CDN |
+| `withTailwind()` | Inject compiled Tailwind CSS before rendering |
 | `emulateMedia(string $media = 'print')` | CSS media type |
 | `output(): string` | Return raw binary PDF bytes |
 | `save(string $path): void` | Write to a file path |
@@ -149,7 +148,6 @@ class InvoiceController extends Controller
     {
         return FastPdf::fromView('pdf.invoice', compact('invoice'))
             ->paper('a4')
-            ->withTailwind()
             ->download("invoice-{$invoice->number}.pdf");
     }
 
@@ -162,6 +160,120 @@ class InvoiceController extends Controller
 ```
 
 Both methods default the filename to `document.pdf` when called without arguments.
+
+## Performance & Process Lifecycle
+
+PDF rendering launches a headless Chromium process directly from PHP via `symfony/process`: no HTTP round-trips, no Node.js runtime, no browser automation layer. PHP writes the HTML to a temporary file, Chromium prints it to a temporary PDF file, and PHP reads the bytes back and deletes both files. The Chromium process is spawned fresh per render and exits when the PDF is written.
+
+**"Sub-second" rendering** applies to warm server environments where Chromium is already resident in the OS page cache and the HTML payload is small-to-medium. Cold starts (first request after a deploy or on a lightly provisioned instance) typically take 1.5–4 seconds. Benchmark on your own hardware before making latency commitments.
+
+### Concurrency and memory
+
+Each Chromium render spawns a dedicated process that holds approximately **150–300 MB of RAM** for the duration of the render. Under concurrent load this adds up quickly.
+
+Recommendations for high-volume workloads:
+
+- **Dispatch PDF generation to a background queue** so HTTP workers are not blocked and memory pressure is contained.
+- **Set a queue concurrency limit** (e.g. `--max-jobs=3` on a 1 GB instance) to cap peak Chromium memory.
+- **Use `save()` in queue jobs** and deliver the file via a signed URL rather than streaming it from the job process.
+
+```php
+// app/Jobs/GenerateInvoicePdf.php
+class GenerateInvoicePdf implements ShouldQueue
+{
+    public function handle(FastPdfManager $pdf): void
+    {
+        $path = storage_path("invoices/{$this->invoice->number}.pdf");
+
+        $pdf->fromView('pdf.invoice', ['invoice' => $this->invoice])
+            ->paper('a4')
+            ->save($path);
+
+        // notify user, upload to S3, etc.
+    }
+}
+```
+
+## Headers, Footers, and Page Numbers
+
+Headless Chromium's command-line print mode cannot render custom header or footer templates, so `fast-pdf` currently produces PDFs with the browser header and footer disabled. Native `<span class="pageNumber"></span>` / `<span class="totalPages"></span>` templates are only available through the DevTools Protocol (`Page.printToPDF`), and support for that is planned for a future release.
+
+Until then, put repeating content such as a company name or a fixed footer line in your document using CSS paged-media rules:
+
+```css
+@page {
+    margin: 20mm 15mm 25mm 15mm;
+}
+
+.footer {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 9px;
+    color: #6b7280;
+}
+```
+
+A `position: fixed` element repeats on every printed page. Automatic page numbering is not available in this mode.
+
+## Compiled Tailwind CSS Support
+
+`withTailwind()` injects the **Tailwind CSS standalone CDN script** into the `<head>` before Chromium renders. This is a browser-side JIT build suitable for development and low-volume use.
+
+For production workloads, pre-compile your Tailwind styles via Vite or Laravel Mix and inline or reference the compiled stylesheet directly in your Blade template. This removes the CDN round-trip, avoids JIT overhead during rendering, and produces deterministic output regardless of network conditions.
+
+```blade
+{{-- Preferred in production: compiled stylesheet --}}
+<link rel="stylesheet" href="{{ asset('build/pdf.css') }}">
+
+{{-- Development shortcut only --}}
+{{-- ->withTailwind() --}}
+```
+
+## Modern CSS & Asset Support (vs. mPDF / TCPDF)
+
+Legacy PHP PDF generators rely on outdated internal parsing engines that silently omit broken images, crash on modern image formats, or require server-level file permission workarounds.
+
+`laravel-fast-pdf` uses native headless Chromium IPC under the hood, giving you complete feature parity with modern web browsers:
+
+- **Zero Silent Image Failures:** Renders all standard browser assets natively — including remote URLs (`https://...`), relative paths, and Base64 data URIs (`data:image/png;base64,...`).
+- **Modern Media Formats:** Built-in support for WebP, AVIF, PNG with alpha transparency, JPEGs, and dynamic inline SVGs.
+- **Full CSS3 Layout Capabilities:** Native support for CSS Flexbox, CSS Grid, `object-fit`, `border-radius`, custom web fonts, and dynamic background images.
+- **No Server Hacks Required:** Works out of the box without enabling risky `isRemoteEnabled` flags, compiling extra GD/Imagick extensions, or setting raw file path overrides.
+
+## Security & Sandboxing
+
+**Read this section before deploying to production.**
+
+### Sandbox flags and root processes
+
+The `containerized` config option adds `--no-sandbox` and `--disable-setuid-sandbox` to the Chromium command. These flags disable the OS user-namespace sandbox that protects the host from malicious page content.
+
+- **Never set `containerized = true` on bare-metal or VM hosts.** The sandbox must remain active outside of containers.
+- **Never run the PHP process or Chromium as `root` inside Docker.** If your Dockerfile does not drop privileges, a compromised render could escape to the host. Use a dedicated low-privilege user:
+
+```dockerfile
+RUN addgroup -S pdfuser && adduser -S pdfuser -G pdfuser
+USER pdfuser
+```
+
+- If your container runtime supports user namespaces (Docker `--userns-remap`, Podman rootless), prefer that over `--no-sandbox` entirely.
+
+### Input sanitisation and SSRF
+
+Chromium renders whatever HTML it receives, including JavaScript, remote image fetches, and CSS `url()` references. If user-supplied content reaches the HTML passed to `fromHtml()` or a Blade template without sanitisation:
+
+- **XSS in PDFs:** Injected `<script>` tags execute inside Chromium's renderer process during the render window.
+- **SSRF via image or CSS references:** Chromium will fetch any URL embedded in the HTML, including internal metadata endpoints (`http://169.254.169.254/...`) reachable from your server network.
+
+Mitigations:
+
+- Always escape user-supplied strings in Blade templates with `{{ $value }}` (double-brace encoding). Never use `{!! $value !!}` for untrusted content.
+- Keep `allow_local_file_access = false` (the default). Only enable it when you own every byte of the rendered HTML.
+- For user-generated content, sanitise HTML through a server-side allowlist (e.g. [HTML Purifier](http://htmlpurifier.org/)) before passing it to the builder.
+- Consider network-level controls (egress firewall, metadata endpoint blocking) on any host running headless Chromium with external user input.
 
 ## Testing with FastPdf::fake()
 
@@ -200,17 +312,6 @@ FastPdf::assertNothingRendered();
 FastPdf::assertSaved('/var/invoices/001.pdf');
 ```
 
-## Modern CSS & Asset Support (vs. mPDF / TCPDF)
-
-Legacy PHP PDF generators rely on outdated internal parsing engines that silently omit broken images, crash on modern image formats, or require server-level file permission workarounds.
-
-`laravel-fast-pdf` uses native headless Chromium IPC under the hood, giving you complete feature parity with modern web browsers:
-
-- **Zero Silent Image Failures:** Renders all standard browser assets natively — including remote URLs (`https://...`), relative paths, and Base64 data URIs (`data:image/png;base64,...`).
-- **Modern Media Formats:** Built-in support for WebP, AVIF, PNG with alpha transparency, JPEGs, and dynamic inline SVGs.
-- **Full CSS3 Layout Capabilities:** Native support for CSS Flexbox, CSS Grid, `object-fit`, `border-radius`, custom web fonts, and dynamic background images.
-- **No Server Hacks Required:** Works out of the box without enabling risky `isRemoteEnabled` flags, compiling extra GD/Imagick extensions, or setting raw file path overrides.
-
 ## Blade Template Example
 
 ```blade
@@ -230,7 +331,6 @@ Legacy PHP PDF generators rely on outdated internal parsing engines that silentl
 
 ```php
 return FastPdf::fromView('pdf.invoice', ['invoice' => $invoice])
-    ->withTailwind()
     ->download("invoice-{$invoice->number}.pdf");
 ```
 
@@ -248,6 +348,23 @@ In `config/fast-pdf.php` or `.env`:
 ```ini
 FAST_PDF_CONTAINERIZED=true
 ```
+
+### Production image pinning
+
+Alpine's `chromium` package tracks upstream releases and may introduce breaking changes or new CVEs between rebuilds. For stable production deployments, pin your base image and Chromium package version explicitly:
+
+```dockerfile
+# Pin the Alpine base image to a specific digest
+FROM php:8.3.14-fpm-alpine3.21
+
+# Pin Chromium to a known-good version
+RUN apk add --no-cache 'chromium=131.0.6778.204-r0'
+
+ENV FAST_PDF_BINARY=/usr/bin/chromium-browser
+ENV FAST_PDF_CONTAINERIZED=true
+```
+
+Review and update the pinned version on a regular cadence aligned with your organisation's CVE SLA. Subscribe to [Alpine security advisories](https://security.alpinelinux.org/) and the [Chromium release schedule](https://chromiumdash.appspot.com/schedule) to stay informed of security patches.
 
 ## Testing
 
