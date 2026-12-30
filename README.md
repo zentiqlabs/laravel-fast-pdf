@@ -16,7 +16,7 @@
 |---|---|
 | PHP | `^8.3` |
 | Laravel | `^12.0` |
-| zentiq-labs/fast-pdf | `^1.1.1` |
+| zentiq-labs/fast-pdf | `^1.2` |
 | Chromium / Google Chrome | Any headless-capable build |
 
 ## Installation
@@ -109,6 +109,9 @@ After publishing, edit `config/fast-pdf.php`. Key options:
 | `portrait()` | Portrait orientation |
 | `margins(float $t, float $r, float $b, float $l, string $unit = 'mm')` | Override margins |
 | `withTailwind()` | Inject compiled Tailwind CSS before rendering |
+| `headerHtml(string $html)` | Repeat an HTML header on every page |
+| `footerHtml(string $html)` | Repeat an HTML footer on every page |
+| `pageNumbers(string $format = 'Page {page} of {total}')` | Add a centered page number footer |
 | `emulateMedia(string $media = 'print')` | CSS media type |
 | `output(): string` | Return raw binary PDF bytes |
 | `save(string $path): void` | Write to a file path |
@@ -196,27 +199,23 @@ class GenerateInvoicePdf implements ShouldQueue
 
 ## Headers, Footers, and Page Numbers
 
-Headless Chromium's command-line print mode cannot render custom header or footer templates, so `fast-pdf` currently produces PDFs with the browser header and footer disabled. Native `<span class="pageNumber"></span>` / `<span class="totalPages"></span>` templates are only available through the DevTools Protocol (`Page.printToPDF`), and support for that is planned for a future release.
-
-Until then, put repeating content such as a company name or a fixed footer line in your document using CSS paged-media rules:
-
-```css
-@page {
-    margin: 20mm 15mm 25mm 15mm;
-}
-
-.footer {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    text-align: center;
-    font-size: 9px;
-    color: #6b7280;
-}
+```php
+return FastPdf::fromView('pdf.invoice', compact('invoice'))
+    ->pageNumbers()
+    ->download('invoice.pdf');
 ```
 
-A `position: fixed` element repeats on every printed page. Automatic page numbering is not available in this mode.
+No extra packages, PHP extensions or configuration are needed. Use your own wording with `pageNumbers('{page} / {total}')`, or write the templates yourself:
+
+```php
+return FastPdf::fromView('pdf.report', $data)
+    ->margins(20, 15, 20, 15)
+    ->headerHtml('<div style="font-size:9px;width:100%;text-align:right;padding-right:15mm;">Acme Ltd</div>')
+    ->footerHtml('<div style="font-size:9px;width:100%;text-align:center;"><span class="pageNumber"></span></div>')
+    ->download('report.pdf');
+```
+
+Chromium draws headers and footers inside the page margins, so keep the top and bottom margins at 10 mm or more. Templates need an inline `font-size`, do not load external stylesheets or images, and are not escaped for you. `pageNumbers()` and `footerHtml()` set the same footer, so the last call wins.
 
 ## Compiled Tailwind CSS Support
 

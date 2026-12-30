@@ -71,6 +71,21 @@ final class FakePdfBuilderContract implements PdfBuilderContract
         return $this;
     }
 
+    public function headerHtml(string $html): static
+    {
+        return $this;
+    }
+
+    public function footerHtml(string $html): static
+    {
+        return $this;
+    }
+
+    public function pageNumbers(string $format = 'Page {page} of {total}'): static
+    {
+        return $this;
+    }
+
     public function output(): string
     {
         return '%PDF-1.4 fake';

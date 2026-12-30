@@ -87,6 +87,27 @@ class CorePdfBuilderAdapter implements PdfBuilderContract
         return $this;
     }
 
+    public function headerHtml(string $html): static
+    {
+        $this->builder->headerHtml($html);
+
+        return $this;
+    }
+
+    public function footerHtml(string $html): static
+    {
+        $this->builder->footerHtml($html);
+
+        return $this;
+    }
+
+    public function pageNumbers(string $format = 'Page {page} of {total}'): static
+    {
+        $this->builder->pageNumbers($format);
+
+        return $this;
+    }
+
     public function output(): string
     {
         return $this->builder->output();

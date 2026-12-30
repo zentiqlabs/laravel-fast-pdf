@@ -41,6 +41,12 @@ interface PdfBuilderContract
 
     public function emulateMedia(string $media = 'print'): static;
 
+    public function headerHtml(string $html): static;
+
+    public function footerHtml(string $html): static;
+
+    public function pageNumbers(string $format = 'Page {page} of {total}'): static;
+
     public function output(): string;
 
     public function save(string $path): void;

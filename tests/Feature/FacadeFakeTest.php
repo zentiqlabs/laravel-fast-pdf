@@ -39,7 +39,7 @@ it('assertRendered() passes when the view was rendered', function (): void {
     FastPdf::fromView('pdf.invoice', ['id' => 1])->output();
 
     FastPdf::assertRendered('pdf.invoice');
-});
+})->throwsNoExceptions();
 
 it('assertRendered() throws when the view was not rendered', function (): void {
     FastPdf::fake();
@@ -75,7 +75,7 @@ it('assertNothingRendered() passes when no renders occurred', function (): void 
     FastPdf::fake();
 
     FastPdf::assertNothingRendered();
-});
+})->throwsNoExceptions();
 
 it('assertNothingRendered() throws after a render call', function (): void {
     FastPdf::fake();
@@ -96,7 +96,7 @@ it('assertSaved() passes when save() was called with the given path', function (
     FastPdf::fromHtml('<p>Hello</p>')->save($path);
 
     FastPdf::assertSaved($path);
-});
+})->throwsNoExceptions();
 
 it('assertSaved() throws when save() was not called with that path', function (): void {
     FastPdf::fake();
